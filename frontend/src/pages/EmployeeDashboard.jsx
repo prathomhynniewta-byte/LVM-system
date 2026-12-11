@@ -196,7 +196,7 @@ function EmployeeDashboard({
                                     </table>
                                 </div>
                             ) : (
-                                <p>No leave applications found.</p>
+                                <p> leave applications not found.</p>
                             )}
                         </div>
                     </section>
