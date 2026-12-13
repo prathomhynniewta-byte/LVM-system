@@ -9,7 +9,7 @@ function Home({ onLogin }) {
 
         <h1>
           Leave Management
-          <span> Made Simple.</span>
+          <span> Made by Prathom.</span>
         </h1>
 
         <p className="description">

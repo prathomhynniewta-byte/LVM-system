@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import "./App.css";
 
 import Home from "./pages/Home";
@@ -8,8 +8,40 @@ import Register from "./pages/Register";
 import AdminDashboard from "./pages/AdminDashboard";
 import EmployeeDashboard from "./pages/EmployeeDashboard";
 
+// GET SAVED USER
+const getSavedUser = () => {
+  try {
+    const savedUser = localStorage.getItem("user");
+    return savedUser ? JSON.parse(savedUser) : null;
+  } catch {
+    localStorage.removeItem("user");
+    return null;
+  }
+};
+
 function App() {
-  const [page, setPage] = useState("home");
+  // AUTHENTICATION STATES
+  const [user, setUser] = useState(getSavedUser);
+
+  const [token, setToken] = useState(
+    () => localStorage.getItem("token") || ""
+  );
+
+  // RESTORE PAGE AFTER REFRESH
+  const [page, setPage] = useState(() => {
+    const savedUser = getSavedUser();
+    const savedToken = localStorage.getItem("token");
+
+    if (savedUser && savedToken) {
+      return savedUser.role === "admin"
+        ? "admin"
+        : savedUser.role === "employee"
+        ? "employee"
+        : "home";
+    }
+
+    return "home";
+  });
 
   // LOGIN STATES
   const [email, setEmail] = useState("");
@@ -20,10 +52,6 @@ function App() {
   const [registerEmail, setRegisterEmail] = useState("");
   const [registerPassword, setRegisterPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-
-  // AUTHENTICATION
-  const [user, setUser] = useState(null);
-  const [token, setToken] = useState("");
 
   // GENERAL STATES
   const [message, setMessage] = useState("");
@@ -36,12 +64,55 @@ function App() {
   const [leaveMessage, setLeaveMessage] = useState("");
   const [leaveLoading, setLeaveLoading] = useState(false);
 
+  // EMPLOYEE LEAVE BALANCE
+  const [leaveBalance, setLeaveBalance] = useState({
+    totalLeaveDays: 30,
+    leaveDaysTaken: 0,
+    remainingLeaveDays: 30,
+    year: new Date().getFullYear()
+  });
+
+  const [balanceLoading, setBalanceLoading] = useState(false);
+  const [balanceMessage, setBalanceMessage] = useState("");
+
   // ADMIN STATES
   const [adminApplications, setAdminApplications] = useState([]);
   const [adminMessage, setAdminMessage] = useState("");
   const [adminLoading, setAdminLoading] = useState(false);
 
+  // ==================================
+  // CLEAR SESSION
+  // ==================================
+
+  const clearSession = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+
+    setUser(null);
+    setToken("");
+    setPage("login");
+
+    setApplications([]);
+    setAdminApplications([]);
+
+    setLeaveBalance({
+      totalLeaveDays: 30,
+      leaveDaysTaken: 0,
+      remainingLeaveDays: 30,
+      year: new Date().getFullYear()
+    });
+
+    setLeaveMessage("");
+    setAdminMessage("");
+    setBalanceMessage("");
+
+    setMessage("Your session has expired. Please login again.");
+  };
+
+  // ==================================
   // LOAD EMPLOYEE LEAVES
+  // ==================================
+
   const loadMyLeaves = async (authToken) => {
     try {
       const response = await fetch(
@@ -56,16 +127,63 @@ function App() {
       const data = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401) {
+          clearSession();
+          return;
+        }
+
         throw new Error(data.message || "Could not load applications");
       }
 
       setApplications(data);
+
     } catch (error) {
       setLeaveMessage(error.message);
     }
   };
 
+  // ==================================
+  // LOAD EMPLOYEE LEAVE BALANCE
+  // ==================================
+
+  const loadMyLeaveBalance = async (authToken) => {
+    setBalanceLoading(true);
+    setBalanceMessage("");
+
+    try {
+      const response = await fetch(
+        "http://localhost:5000/api/leaves/balance",
+        {
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+          },
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          clearSession();
+          return;
+        }
+
+        throw new Error(data.message || "Could not load leave balance");
+      }
+
+      setLeaveBalance(data);
+
+    } catch (error) {
+      setBalanceMessage(error.message);
+    } finally {
+      setBalanceLoading(false);
+    }
+  };
+
+  // ==================================
   // LOAD ALL LEAVES FOR ADMIN
+  // ==================================
+
   const loadAdminLeaves = async (authToken) => {
     setAdminLoading(true);
     setAdminMessage("");
@@ -83,10 +201,16 @@ function App() {
       const data = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401) {
+          clearSession();
+          return;
+        }
+
         throw new Error(data.message || "Could not load applications");
       }
 
       setAdminApplications(data);
+
     } catch (error) {
       setAdminMessage(error.message);
     } finally {
@@ -94,7 +218,27 @@ function App() {
     }
   };
 
+  // ==================================
+  // RESTORE SESSION DATA AFTER REFRESH
+  // ==================================
+
+  useEffect(() => {
+    if (!token || !user) return;
+
+    if (user.role === "admin") {
+      loadAdminLeaves(token);
+    } else if (user.role === "employee") {
+      Promise.all([
+        loadMyLeaves(token),
+        loadMyLeaveBalance(token)
+      ]);
+    }
+  }, [token, user]);
+
+  // ==================================
   // LOGIN
+  // ==================================
+
   const handleLogin = async (e) => {
     e.preventDefault();
     setMessage("");
@@ -129,15 +273,17 @@ function App() {
         throw new Error("Invalid login response or user role");
       }
 
+      // SAVE LOGIN SESSION
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+
       setUser(data.user);
       setToken(data.token);
 
       if (data.user.role === "admin") {
         setPage("admin");
-        await loadAdminLeaves(data.token);
       } else {
         setPage("employee");
-        await loadMyLeaves(data.token);
       }
 
       setEmail("");
@@ -150,7 +296,10 @@ function App() {
     }
   };
 
+  // ==================================
   // REGISTER EMPLOYEE
+  // ==================================
+
   const handleRegister = async (e) => {
     e.preventDefault();
     setMessage("");
@@ -203,7 +352,10 @@ function App() {
     }
   };
 
+  // ==================================
   // SUBMIT LEAVE
+  // ==================================
+
   const handleLeaveSubmit = async (e) => {
     e.preventDefault();
     setLeaveMessage("");
@@ -228,24 +380,39 @@ function App() {
       const data = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401) {
+          clearSession();
+          return;
+        }
+
         throw new Error(data.message || "Leave submission failed");
       }
 
-      setLeaveMessage("Leave application submitted successfully!");
+      setLeaveMessage(
+        "Leave application submitted successfully!"
+      );
 
       setLeaveType("");
       setDays("");
 
-      await loadMyLeaves(token);
+      await Promise.all([
+        loadMyLeaves(token),
+        loadMyLeaveBalance(token)
+      ]);
 
     } catch (error) {
-      setLeaveMessage(error.message || "Could not submit application.");
+      setLeaveMessage(
+        error.message || "Could not submit application."
+      );
     } finally {
       setLeaveLoading(false);
     }
   };
 
+  // ==================================
   // APPROVE OR REJECT LEAVE
+  // ==================================
+
   const updateLeaveStatus = async (id, status) => {
     setAdminMessage("");
     setAdminLoading(true);
@@ -266,6 +433,11 @@ function App() {
       const data = await response.json();
 
       if (!response.ok) {
+        if (response.status === 401) {
+          clearSession();
+          return;
+        }
+
         throw new Error(data.message || "Could not update status");
       }
 
@@ -282,8 +454,14 @@ function App() {
     }
   };
 
+  // ==================================
   // LOGOUT
+  // ==================================
+
   const handleLogout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+
     setUser(null);
     setToken("");
     setPage("home");
@@ -291,20 +469,35 @@ function App() {
     setApplications([]);
     setAdminApplications([]);
 
+    setLeaveBalance({
+      totalLeaveDays: 30,
+      leaveDaysTaken: 0,
+      remainingLeaveDays: 30,
+      year: new Date().getFullYear()
+    });
+
     setMessage("");
     setLeaveMessage("");
+    setBalanceMessage("");
     setAdminMessage("");
+
     setLeaveType("");
     setDays("");
   };
 
+  // ==================================
   // CHANGE PAGE
+  // ==================================
+
   const changePage = (newPage) => {
     setPage(newPage);
     setMessage("");
   };
 
+  // ==================================
   // EMPLOYEE COUNTS
+  // ==================================
+
   const pendingCount = applications.filter(
     (item) => item.status === "Pending"
   ).length;
@@ -313,7 +506,10 @@ function App() {
     (item) => item.status === "Approved"
   ).length;
 
+  // ==================================
   // ADMIN COUNTS
+  // ==================================
+
   const adminPendingCount = adminApplications.filter(
     (item) => item.status === "Pending"
   ).length;
@@ -322,13 +518,17 @@ function App() {
     (item) => item.status === "Approved"
   ).length;
 
+  // ==================================
+  // RETURN
+  // ==================================
+
   return (
     <div className="app">
 
       {/* NAVBAR */}
       <header className="navbar">
 
-        <h2 className="logo">LVM</h2>
+        <h2 className="logo">Leave Management System</h2>
 
         <nav>
           {user ? (
@@ -422,6 +622,11 @@ function App() {
           leaveMessage={leaveMessage}
           leaveLoading={leaveLoading}
           handleLeaveSubmit={handleLeaveSubmit}
+
+          // LEAVE BALANCE PROPS
+          leaveBalance={leaveBalance}
+          balanceLoading={balanceLoading}
+          balanceMessage={balanceMessage}
         />
       )}
 
